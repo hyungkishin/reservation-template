@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: shipment-worker
+  datasource:
+    url: jdbc:mysql://localhost:3306/reservation?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Seoul
+    username: application
+    password: application
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      connection-timeout: 60000
+      maximum-pool-size: 5
+  jpa:
+    # 워커는 엔티티가 없고 jOOQ 만 쓴다. 스키마는 order-api 가 관리한다.
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  # 마이그레이션 주체는 order-api 로 한정한다(워커는 스키마가 이미 있다고 가정).
+  flyway:
+    enabled: false
+  jooq:
+    sql-dialect: MYSQL
+
+shipment:
+  worker:
+    poll-delay: 1000
+    batch-size: 10
+
+logging:
+  level:
+    org.jooq.tools.LoggerListener: DEBUG

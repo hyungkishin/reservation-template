@@ -204,3 +204,40 @@ DB 트랜잭션 전에, 재고를 Redis 에서 **원자적으로 선점**한다.
 
 ### 다음 커밋 후보
 - Commit 5: 별도 워커가 PENDING 을 조건부 claim → WMS 전송 → 상태 반영. timeout 은 UNKNOWN.
+
+---
+
+## Commit 5. WMS 출고 지시를 워커로 분리
+
+### 이 커밋의 목적
+결제 응답 경로에서 WMS 호출을 완전히 제거하고, 별도 워커가 PENDING 출고 요청을 집어 WMS 로 보낸다.
+
+### 이전 구조의 문제
+PENDING 출고 요청은 쌓이지만 아무도 WMS 로 보내지 않았다(전송 주체 부재).
+
+### 이번 커밋에서 바꾼 점
+- `apps:shipment-worker` 별도 앱(별도 프로세스). modules:jpa(jOOQ) 공유, flyway 는 order-api 가 소유(워커는 비활성).
+- `@Scheduled` 폴러: PENDING 조회 → **PENDING→SENDING 조건부 update claim** → WMS 전송 → 상태 반영.
+- `WmsClient` + `WmsClientMock`(RTT). Flyway V5: `wms_shipment_id`, `attempt_count`, `last_attempt_at` 추가.
+- 상태: PENDING / SENDING / SENT / UNKNOWN / FAILED_RETRYABLE.
+
+### 트랜잭션 경계 (안 / 밖)
+- 결제 응답 경로(order-api): WMS 호출 **없음**. 출고 요청은 PENDING 으로만 남긴다.
+- 워커: 각 상태 전이는 단건 조건부 update(짧은 자동커밋). WMS 호출은 트랜잭션 밖.
+
+### 해결된 리스크
+- **결제 응답 경로에서 WMS RTT 제거**: 결제 응답이 WMS 지연/장애에 영향받지 않는다.
+- **워커 중복 실행 안전**: PENDING→SENDING 을 `update ... where status='PENDING'` 으로 claim → 동시에 N개 워커가 잡아도 1개만 1행을 바꾼다(테스트로 검증).
+- **WMS timeout = 미확정(UNKNOWN)**: 실패로 단정하지 않는다. 출고가 됐는지 모르므로 UNKNOWN 으로 남겨 재조회/운영 재처리 대상으로 둔다(중복 출고 방지).
+
+### 새로 생긴 리스크
+- **UNKNOWN 의 해소 주체 부재**: UNKNOWN 은 자동으로 풀리지 않는다. WMS 조회 API 또는 운영 재처리 루프가 필요(POC 범위 밖).
+- **SENDING 상태에서 워커 장애**: claim 후 WMS 호출 직전/직후 죽으면 SENDING 에 영원히 멈출 수 있다. → SENDING 타임아웃 후 재claim(보상) 정책 필요.
+- **WMS 성공 후 DB 상태 update 실패**: WMS 는 받았는데 SENT 기록 실패 → 재시도 시 중복 전송 위험. WMS 멱등키(orderId)로 방어 가정.
+- 재시도 시 중복 전송: WMS 가 orderId 기준 멱등이어야 안전.
+
+### 아직 해결하지 않은 것
+- UNKNOWN/SENDING 정체 자동 해소, WMS 멱등 보장의 구체화. (Commit 6에서 전 구간 실패/복구를 표로 정리)
+
+### 다음 커밋 후보
+- Commit 6: 전 구간 실패/복구 시나리오 표 + 최종 시퀀스 다이어그램 + 짧은 트랜잭션 구조 장단점.
