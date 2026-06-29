@@ -164,3 +164,43 @@ DB 트랜잭션 전에, 재고를 Redis 에서 **원자적으로 선점**한다.
 
 ### 다음 커밋 후보
 - Commit 4: 확정 트랜잭션 최소화 + 출고 요청 이력(PENDING)을 같은 트랜잭션에 저장.
+
+---
+
+## Commit 4. DB 확정 트랜잭션 최소화 + 출고 요청 이력
+
+### 이 커밋의 목적
+확정 트랜잭션을 외부 RTT 0의 순수 DB write 로 유지하면서, "출고를 보내야 한다"는 사실을 같은 트랜잭션에 남겨 결제 완료 후 출고 이벤트 유실을 막는다.
+
+### 이전 구조의 문제
+결제는 완료됐는데 출고를 보내야 한다는 사실이 어디에도 영속화되지 않았다. 결제 직후 서버가 죽으면 출고가 누락된다.
+
+### 이번 커밋에서 바꾼 점
+- Flyway V4: `shipment_request`(order_id, product_id, quantity, status).
+- `OrderConfirmTxService.confirm` 이 출고 요청 이력을 **PENDING 으로 같은 트랜잭션에 저장**.
+- `ShipmentRequest` 엔티티 + 상태 enum(PENDING/SENDING/SENT/UNKNOWN/FAILED_RETRYABLE) 정의(전이는 Commit 5).
+
+### 트랜잭션 경계 (안 / 밖)
+트랜잭션 안 (전부 순수 DB write, 외부 RTT 0):
+- 주문 상태 PAYMENT_COMPLETED
+- 결제 승인 정보
+- 재고 확정 이력
+- **출고 요청 이력 PENDING**
+
+트랜잭션 밖:
+- WMS 호출 자체 (Commit 5 워커)
+- Redis 선점/복구, PG 승인/취소
+
+### 해결된 리스크
+- **출고 이벤트 유실 방지**: 결제 완료와 "출고 보내야 함(PENDING)"이 원자적으로 함께 커밋된다. 결제 직후 서버가 죽어도 PENDING 행이 남아 워커가 집어간다.
+- 확정 트랜잭션은 여전히 짧다(외부 호출 없음).
+
+### 새로 생긴 리스크
+- PENDING 행이 쌓이기만 하고 아직 아무도 WMS 로 보내지 않는다(전송 주체 부재) → Commit 5 워커 필요.
+- "미전송 출고 요청 이력"은 사실상 아웃박스 패턴이지만, 폴링/정리 주체가 없으면 적체된다.
+
+### 아직 해결하지 않은 것
+- WMS 전송, 다중 워커 동시 claim, timeout=미확정(UNKNOWN) 처리.
+
+### 다음 커밋 후보
+- Commit 5: 별도 워커가 PENDING 을 조건부 claim → WMS 전송 → 상태 반영. timeout 은 UNKNOWN.

@@ -20,6 +20,8 @@ import com.reservation.domain.order.StockConfirmHistoryRepository
 import com.reservation.domain.order.StockReservationService
 import com.reservation.domain.product.ProductRepository
 import com.reservation.domain.product.ProductSummary
+import com.reservation.domain.shipment.ShipmentRequest
+import com.reservation.domain.shipment.ShipmentRequestRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -79,6 +81,10 @@ class OrderFacadeCompensationTest {
         override fun save(history: StockConfirmHistory): StockConfirmHistory = history
     }
 
+    private class NoopShipmentRequestRepository : ShipmentRequestRepository {
+        override fun save(shipmentRequest: ShipmentRequest): ShipmentRequest = shipmentRequest
+    }
+
     private class RecordingCompensationLogRepository : CompensationLogRepository {
         val saved = mutableListOf<CompensationLog>()
         override fun save(log: CompensationLog): CompensationLog {
@@ -96,6 +102,7 @@ class OrderFacadeCompensationTest {
             FakeOrderRepository { throw RuntimeException("DB 저장 실패(모사)") },
             NoopPaymentRepository(),
             NoopStockConfirmHistoryRepository(),
+            NoopShipmentRequestRepository(),
         )
         val facade = OrderFacade(
             FakeProductRepository(),
@@ -122,6 +129,7 @@ class OrderFacadeCompensationTest {
             FakeOrderRepository { it },
             NoopPaymentRepository(),
             NoopStockConfirmHistoryRepository(),
+            NoopShipmentRequestRepository(),
         )
         val facade = OrderFacade(
             FakeProductRepository(),

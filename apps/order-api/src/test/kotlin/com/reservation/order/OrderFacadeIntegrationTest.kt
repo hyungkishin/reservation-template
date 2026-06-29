@@ -6,6 +6,7 @@ import com.reservation.domain.order.PlaceOrderCommand
 import com.reservation.infrastructure.payment.PaymentGatewayMock
 import com.reservation.jooq.Tables.ORDERS
 import com.reservation.jooq.Tables.PAYMENT
+import com.reservation.jooq.Tables.SHIPMENT_REQUEST
 import com.reservation.jooq.Tables.STOCK_CONFIRM_HISTORY
 import com.reservation.jpa.testcontainers.MySqlTestContainerConfig
 import com.reservation.redis.testcontainers.RedisTestContainerConfig
@@ -42,6 +43,11 @@ class OrderFacadeIntegrationTest(
         assertThat(rowCount(ORDERS, orderId)).isEqualTo(1)
         assertThat(rowCount(PAYMENT, orderId)).isEqualTo(1)
         assertThat(rowCount(STOCK_CONFIRM_HISTORY, orderId)).isEqualTo(1)
+        // 출고 요청 이력이 같은 트랜잭션에 PENDING 으로 저장된다.
+        assertThat(rowCount(SHIPMENT_REQUEST, orderId)).isEqualTo(1)
+        val shipmentStatus = dsl.select(SHIPMENT_REQUEST.STATUS).from(SHIPMENT_REQUEST)
+            .where(SHIPMENT_REQUEST.ORDER_ID.eq(orderId)).fetchOne(SHIPMENT_REQUEST.STATUS)
+        assertThat(shipmentStatus).isEqualTo("PENDING")
     }
 
     @Test
