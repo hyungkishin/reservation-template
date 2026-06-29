@@ -29,5 +29,21 @@ docker compose -f docker/compose.yml up -d
 ./gradlew :apps:order-api:test
 ```
 
+## 모듈 (최종)
+```
+apps/order-api          주문/결제 API (Redis 선점 · PG 승인 · 짧은 확정 tx)
+apps/shipment-worker    출고 워커 (@Scheduled, jOOQ 조건부 claim, WMS mock)
+modules/jpa             DataSource · Flyway · jOOQ codegen · BaseEntity (공유)
+modules/redis           Redis 재고 선점 인프라
+```
+
+## 실행
+```bash
+docker compose -f docker/compose.yml up -d        # mysql + redis
+./gradlew :apps:order-api:bootRun                 # 주문 API
+./gradlew :apps:shipment-worker:bootRun           # 출고 워커 (별도 터미널)
+```
+
 ## 문서
 - 커밋별 트랜잭션 경계 변화: [docs/transaction-evolution.md](docs/transaction-evolution.md)
+- 실패 시나리오 · 최종 시퀀스 다이어그램 · 장단점: [docs/failure-scenarios.md](docs/failure-scenarios.md)
