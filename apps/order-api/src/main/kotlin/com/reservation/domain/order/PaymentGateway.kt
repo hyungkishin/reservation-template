@@ -8,6 +8,9 @@ import java.time.LocalDateTime
  */
 interface PaymentGateway {
     fun approve(command: PaymentApproveCommand): PaymentApproveResult
+
+    /** 보상: 승인된 결제를 취소한다. 이 호출 자체도 실패할 수 있다. */
+    fun cancel(pgTransactionId: String)
 }
 
 data class PaymentApproveCommand(

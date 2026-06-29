@@ -80,3 +80,44 @@
 
 ### 다음 커밋 후보
 - Commit 2: PG 승인을 DB 트랜잭션 밖으로 분리(Facade + OrderConfirmTxService), 저장 실패 시 PG 취소 보상.
+
+---
+
+## Commit 2. PG 승인을 DB 트랜잭션 밖으로 분리
+
+### 이 커밋의 목적
+외부 호출(PG 승인)을 DB 트랜잭션 밖으로 빼서, 트랜잭션이 PG RTT 동안 커넥션을 점유하지 않게 한다.
+
+### 이전 구조의 문제
+Commit 1 은 PG 승인이 `@Transactional` 안에 있어 RTT 만큼 DB 커넥션을 점유했다.
+
+### 이번 커밋에서 바꾼 점
+- `OrderFacade`(**@Transactional 없음**)가 흐름을 조율: 조회 → PG 승인 → 확정 tx 호출 → 실패 시 보상.
+- `OrderConfirmTxService`(@Transactional)는 순수 DB write 만: 주문 / 결제 / 재고 확정 이력 저장.
+- `PaymentGateway.cancel` 추가. Flyway V3: `stock_confirm_history`, `compensation_log`.
+- 컨트롤러 → OrderService 단일 tx → **컨트롤러 → Facade(무tx) → ConfirmTxService(tx)** 로 리팩터.
+
+### 트랜잭션 경계 (안 / 밖)
+트랜잭션 안:
+- 주문 저장
+- 결제 승인 정보 저장
+- 재고 확정 이력 저장
+
+트랜잭션 밖:
+- PG 승인 요청
+- PG 취소 요청(보상)
+- 재고/가격 조회
+
+### 해결된 리스크
+- PG RTT 가 더 이상 DB 커넥션/트랜잭션을 점유하지 않는다. 트랜잭션은 순수 DB write 만이라 짧다.
+
+### 새로 생긴 리스크
+- **PG 승인 성공 후 DB 저장 실패** 구간이 생긴다(부분 실패). → Facade 가 PG 취소로 보상.
+- **보상(PG 취소)마저 실패**할 수 있다. → `compensation_log`(PENDING)로 재처리 대상 기록. 운영/배치가 이후 재시도해야 한다.
+- 보상은 best-effort 다. 취소 실패 후 기록까지 실패하면(이중 실패) 유실 가능 → 실서비스라면 트랜잭셔널 아웃박스/모니터링 필요.
+
+### 아직 해결하지 않은 것
+- 재고의 원자적 선점/차감(아직 확인만). 중복 주문 멱등 처리. WMS/출고.
+
+### 다음 커밋 후보
+- Commit 3: Redis 재고 선점(DB 트랜잭션 밖, 원자적), 멱등 처리, 결제 실패 시 선점 복구.
