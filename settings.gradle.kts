@@ -29,4 +29,5 @@ pluginManagement {
 include(
     ":apps:order-api",
     ":modules:jpa",
+    ":modules:redis",
 )

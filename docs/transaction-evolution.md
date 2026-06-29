@@ -121,3 +121,46 @@ Commit 1 은 PG 승인이 `@Transactional` 안에 있어 RTT 만큼 DB 커넥션
 
 ### 다음 커밋 후보
 - Commit 3: Redis 재고 선점(DB 트랜잭션 밖, 원자적), 멱등 처리, 결제 실패 시 선점 복구.
+
+---
+
+## Commit 3. Redis 재고 선점
+
+### 이 커밋의 목적
+DB 트랜잭션 전에, 재고를 Redis 에서 **원자적으로 선점**한다. 동시성 하 oversell 과 중복 주문을 막는다.
+
+### 이전 구조의 문제
+재고를 확인만 하고 차감/선점하지 않아 동시 주문 시 oversell 가능했다. 중복 주문 방어도 DB unique 예외뿐이었다.
+
+### 이번 커밋에서 바꾼 점
+- `modules:redis` 추가. `StockReservationService` 포트 + `StockReservationRedisRepository`(Lua).
+- Lua 원자 연산: `reserve_stock.lua`(재고 확인+차감), `release_stock.lua`(복구). 둘 다 원자/멱등.
+- 키 분리: `stock:{productId}`(재고 카운터), `reservation:{orderId}`(선점 마킹 + TTL 300s).
+- Facade 흐름: **Redis 선점(tx 밖) → PG 승인(tx 밖) → 확정 tx**. 단계별 실패 시 선점 복구.
+- 멱등: 같은 orderId 재요청 시 `ALREADY_RESERVED` → 완료 주문이면 기존 결과 반환(PG 재승인 없음), in-flight 면 CONFLICT.
+
+### 트랜잭션 경계 (안 / 밖)
+트랜잭션 안:
+- 주문 / 결제 / 재고 확정 이력 저장(변동 없음)
+
+트랜잭션 밖:
+- **Redis 재고 선점/복구** (원자 연산, DB 트랜잭션과 무관)
+- PG 승인 / 취소
+
+### 해결된 리스크
+- 동시성 하 oversell → Lua 원자 연산으로 차단(Redis 단일 스레드 + 스크립트 원자성).
+- 중복 주문 → `reservation:{orderId}` 멱등 키로 중복 차감 방지 + 완료 주문 결과 재반환.
+- 결제 실패/이탈 → 선점 복구(release) 또는 TTL 만료로 재고 자동 회수.
+- 서버 장애로 release 누락 → TTL 만료가 안전망.
+
+### 새로 생긴 리스크
+- **Redis 와 DB 재고의 정합**: Redis 가 재고 권위가 되고 DB `product.stock` 은 초기 warm-up 값으로만 쓰인다. Redis 유실/리셋 시 재초기화 정책 필요(POC 범위 밖).
+- **Redis 선점 성공 후 서버 즉시 장애** → DB 미반영. TTL 로 회수되지만, 그 사이 재고가 과소 노출될 수 있음(보수적). 운영에선 모니터링 대상.
+- TTL 길이 트레이드오프: 짧으면 정상 결제 중 만료 위험, 길면 이탈 재고 회수 지연.
+- 멱등 in-flight 판정이 단순(주문 row 유무) → 동시 동일 orderId 경합은 CONFLICT 로만 처리.
+
+### 아직 해결하지 않은 것
+- 확정 트랜잭션에 출고 요청 이력 포함(이벤트 유실 방지). WMS 출고/워커.
+
+### 다음 커밋 후보
+- Commit 4: 확정 트랜잭션 최소화 + 출고 요청 이력(PENDING)을 같은 트랜잭션에 저장.

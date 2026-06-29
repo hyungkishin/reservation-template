@@ -25,6 +25,13 @@ spring:
     locations: classpath:db/migration
   jooq:
     sql-dialect: MYSQL
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      # Redis 호출 timeout (외부 호출 — connection timeout 한도 1분 안)
+      timeout: 60s
+      connect-timeout: 60s
 
 server:
   tomcat:
